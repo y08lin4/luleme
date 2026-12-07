@@ -27,15 +27,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luleme.domain.model.Record
+import com.luleme.domain.model.RecordType
 import com.luleme.ui.components.CuteCard
 import java.time.Instant
 import java.time.DayOfWeek
@@ -121,6 +126,7 @@ fun StatisticsScreen(
                 onAdd = { addingDate = selectedDate },
                 onEdit = { editingRecord = it },
                 onDelete = { deletingRecord = it },
+                onToggleRest = { viewModel.toggleRestForDate(selectedDate) },
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 32.dp)
             )
         }
@@ -129,7 +135,7 @@ fun StatisticsScreen(
     val dateForAdd = addingDate
     if (dateForAdd != null) {
         RecordEditorDialog(
-            title = "添加记录",
+            title = "添加起飞记录",
             initialDate = dateForAdd,
             initialTime = LocalTime.now().withSecond(0).withNano(0),
             initialNote = "",
@@ -368,18 +374,21 @@ fun MonthView(
 
                     items(dates) { date ->
                         val count = monthData[date] ?: 0
+                        val isRestDay = count == 0 && state.restDates.contains(date)
                         val isToday = date == LocalDate.now()
                         val isSelected = date == selectedDate
                         val textColor = when {
                             count >= 3 -> Color.White
                             count == 2 -> MaterialTheme.colorScheme.onTertiary
                             count == 1 -> MaterialTheme.colorScheme.onPrimaryContainer
+                            isRestDay -> MaterialTheme.colorScheme.onSecondaryContainer
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                         val targetColor = when {
                             count >= 3 -> MaterialTheme.colorScheme.error
                             count == 2 -> MaterialTheme.colorScheme.tertiary
                             count == 1 -> MaterialTheme.colorScheme.primaryContainer
+                            isRestDay -> MaterialTheme.colorScheme.secondaryContainer
                             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                         }
                         val cellColor by animateColorAsState(
@@ -409,8 +418,13 @@ fun MonthView(
                                     tint = Color.White,
                                     modifier = Modifier.size(12.dp)
                                 )
-                            } else if (count > 0) {
-                                // Empty for 1-2, just color
+                            } else if (isRestDay) {
+                                Icon(
+                                    Icons.Rounded.Bedtime,
+                                    contentDescription = "没起飞打卡",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(12.dp)
+                                )
                             }
 
                             Text(
@@ -431,8 +445,40 @@ fun MonthView(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 热力图图例
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LegendItem(MaterialTheme.colorScheme.primaryContainer, "起飞")
+                    LegendItem(MaterialTheme.colorScheme.tertiary, "2 次")
+                    LegendItem(MaterialTheme.colorScheme.error, "3 次+")
+                    LegendItem(MaterialTheme.colorScheme.secondaryContainer, "没起飞")
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun LegendItem(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -443,8 +489,12 @@ fun DayRecordsContent(
     onAdd: () -> Unit,
     onEdit: (Record) -> Unit,
     onDelete: (Record) -> Unit,
+    onToggleRest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val takeoffCount = records.count { it.type == RecordType.TAKEOFF }
+    val restRecorded = records.any { it.type == RecordType.REST }
+
     Column(modifier = modifier) {
         Text(
             text = date.format(DateTimeFormatter.ofPattern("M月d日")),
@@ -452,7 +502,11 @@ fun DayRecordsContent(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = if (records.isEmpty()) "暂无记录" else "记录 ${records.size} 次",
+            text = when {
+                records.isEmpty() -> "暂无记录"
+                restRecorded -> "起飞 $takeoffCount 次 · 已打卡没起飞"
+                else -> "起飞 $takeoffCount 次"
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -465,18 +519,41 @@ fun DayRecordsContent(
                     .padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = record.timestamp.toLocalDateTime().toLocalTime()
-                            .format(DateTimeFormatter.ofPattern("HH:mm")),
-                        style = MaterialTheme.typography.titleMedium
+                if (record.type == RecordType.REST) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
                     )
-                    if (!record.note.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = record.note,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "没起飞",
+                            style = MaterialTheme.typography.titleMedium
                         )
+                        if (!record.note.isNullOrBlank()) {
+                            Text(
+                                text = record.note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = record.timestamp.toLocalDateTime().toLocalTime()
+                                .format(DateTimeFormatter.ofPattern("HH:mm")),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (!record.note.isNullOrBlank()) {
+                            Text(
+                                text = record.note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = { onEdit(record) }) {
@@ -499,7 +576,26 @@ fun DayRecordsContent(
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("添加一条记录")
+            Text("添加起飞记录")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        FilledTonalButton(
+            onClick = onToggleRest,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = if (restRecorded) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                }
+            )
+        ) {
+            Icon(
+                imageVector = if (restRecorded) Icons.Rounded.Check else Icons.Rounded.Bedtime,
+                contentDescription = null
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(if (restRecorded) "取消没起飞打卡" else "补录没起飞")
         }
     }
 }
@@ -610,8 +706,10 @@ fun AllTimeView(state: StatisticsUiState) {
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        StatCard(title = "累计记录", value = "${state.totalCount}", unit = "次")
+        StatCard(title = "累计起飞", value = "${state.totalCount}", unit = "次")
         StatCard(title = "最长连续", value = "${state.maxStreak}", unit = "天")
+        StatCard(title = "连续蓄力", value = "${state.currentRestStreak}", unit = "天")
+        StatCard(title = "最长蓄力", value = "${state.maxRestStreak}", unit = "天")
         StatCard(title = "平均频率", value = String.format("%.1f", state.averageFrequency), unit = "次/周")
         
         AdviceCard(frequency = state.averageFrequency)

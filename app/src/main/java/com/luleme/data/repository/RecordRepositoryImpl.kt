@@ -4,6 +4,7 @@ import com.luleme.data.encryption.EncryptionManager
 import com.luleme.data.local.dao.RecordDao
 import com.luleme.data.local.entity.RecordEntity
 import com.luleme.domain.model.Record
+import com.luleme.domain.model.RecordType
 import com.luleme.domain.repository.RecordRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -66,11 +68,27 @@ class RecordRepositoryImpl @Inject constructor(
             .flowOn(Dispatchers.IO)
     }
 
-    override suspend fun addRecord(note: String?): Long {
-        return addRecord(System.currentTimeMillis(), note)
+    override fun observeTakeoffDates(): Flow<List<String>> {
+        return dao.observeTakeoffDates()
+            .flowOn(Dispatchers.IO)
     }
 
-    override suspend fun addRecord(timestamp: Long, note: String?): Long {
+    override fun observeRestRecordForDate(date: String): Flow<Record?> {
+        return dao.observeRestRecordForDate(date)
+            .map { entity -> entity?.toDomain() }
+            .flowOn(Dispatchers.IO)
+    }
+
+    override fun observeRestDatesBetween(startDate: String, endDate: String): Flow<List<String>> {
+        return dao.observeRestDatesBetween(startDate, endDate)
+            .flowOn(Dispatchers.IO)
+    }
+
+    override suspend fun addRecord(note: String?, type: String): Long {
+        return addRecord(System.currentTimeMillis(), note, type)
+    }
+
+    override suspend fun addRecord(timestamp: Long, note: String?, type: String): Long {
         val dateString = timestamp.toDateString()
         val encryptedNote = note?.let { encryptionManager.encryptData(it) }
         val now = System.currentTimeMillis()
@@ -80,10 +98,26 @@ class RecordRepositoryImpl @Inject constructor(
             timestamp = timestamp,
             date = dateString,
             note = encryptedNote,
+            type = normalizeType(type),
             createdAt = now,
             updatedAt = now
         )
         return dao.insertRecord(entity)
+    }
+
+    override suspend fun toggleRestForDate(date: String) {
+        val existing = dao.getRestRecordForDate(date)
+        if (existing != null) {
+            dao.deleteRecord(existing.id)
+        } else {
+            // 打卡时间固定为正午，保证 date 字段换算稳定
+            val timestamp = LocalDate.parse(date, DateTimeFormatter.ISO_DATE)
+                .atTime(LocalTime.NOON)
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+            addRecord(timestamp = timestamp, note = null, type = RecordType.REST)
+        }
     }
 
     override suspend fun updateRecord(record: Record) {
@@ -93,6 +127,7 @@ class RecordRepositoryImpl @Inject constructor(
             timestamp = record.timestamp,
             date = record.timestamp.toDateString(),
             note = encryptedNote,
+            type = normalizeType(record.type),
             updatedAt = System.currentTimeMillis()
         )
     }
@@ -118,11 +153,16 @@ class RecordRepositoryImpl @Inject constructor(
                 timestamp = record.timestamp,
                 date = record.timestamp.toDateString(),
                 note = encryptedNote,
+                type = normalizeType(record.type),
                 createdAt = record.createdAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
                 updatedAt = record.updatedAt.takeIf { it > 0 } ?: System.currentTimeMillis()
             )
         }
         dao.replaceAll(entities)
+    }
+
+    private fun normalizeType(type: String): String {
+        return if (type == RecordType.REST) RecordType.REST else RecordType.TAKEOFF
     }
 
     private fun RecordEntity.toDomain(): Record {
@@ -133,6 +173,7 @@ class RecordRepositoryImpl @Inject constructor(
             timestamp = this.timestamp,
             date = this.date,
             note = decryptedNote,
+            type = normalizeType(this.type),
             createdAt = this.createdAt,
             updatedAt = this.updatedAt
         )

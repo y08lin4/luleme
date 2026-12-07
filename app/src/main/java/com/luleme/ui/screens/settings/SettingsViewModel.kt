@@ -13,6 +13,7 @@ import com.luleme.data.encryption.EncryptionManager
 import com.luleme.data.webdav.WebDavClient
 import com.luleme.data.webdav.WebDavConfig
 import com.luleme.domain.model.Record
+import com.luleme.domain.model.RecordType
 import com.luleme.domain.model.UserSettings
 import com.luleme.domain.repository.RecordRepository
 import com.luleme.domain.repository.UserSettingsRepository
@@ -196,6 +197,8 @@ class SettingsViewModel @Inject constructor(
         val timestamp: Long,
         @SerializedName("note")
         val note: String?,
+        @SerializedName("type")
+        val type: String,
         @SerializedName("createdAt")
         val createdAt: Long,
         @SerializedName("updatedAt")
@@ -211,7 +214,8 @@ class SettingsViewModel @Inject constructor(
         if (!element.isJsonObject) return null
         val obj = element.asJsonObject
         val version = parseInt(obj.get("version")) ?: return null
-        if (version != 1) return null
+        // v1 无 type 字段（全部视为起飞）；v2 起记录携带 type
+        if (version != 1 && version != 2) return null
         val recordsElement = if (obj.has("records")) obj.get("records") else null
         return if (recordsElement != null && recordsElement.isJsonArray) {
             parseRecordsArray(recordsElement)
@@ -234,12 +238,16 @@ class SettingsViewModel @Inject constructor(
             val createdAt = parseLong(obj.get("createdAt"))?.takeIf { it > 0 } ?: throw BackupFormatException()
             val updatedAt = parseLong(obj.get("updatedAt"))?.takeIf { it >= createdAt } ?: throw BackupFormatException()
             val note = parseString(obj.get("note"))
+            val type = parseString(obj.get("type"))
+                ?.let { if (it == RecordType.REST) RecordType.REST else RecordType.TAKEOFF }
+                ?: RecordType.TAKEOFF
             records.add(
                 Record(
                     uuid = uuid,
                     timestamp = timestamp,
                     date = timestamp.toDateString(),
                     note = note,
+                    type = type,
                     createdAt = createdAt,
                     updatedAt = updatedAt
                 )
@@ -279,6 +287,7 @@ class SettingsViewModel @Inject constructor(
             uuid = uuid,
             timestamp = timestamp,
             note = note,
+            type = type,
             createdAt = createdAt,
             updatedAt = updatedAt
         )
@@ -294,7 +303,7 @@ class SettingsViewModel @Inject constructor(
     private suspend fun createBackupJson(): String {
         val records = recordRepository.getAllRecords().map { it.toBackupRecord() }
         val payload = BackupPayload(
-            version = 1,
+            version = 2,
             exportedAt = System.currentTimeMillis(),
             records = records
         )

@@ -3,8 +3,10 @@ package com.luleme.ui.screens.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.luleme.domain.model.Record
+import com.luleme.domain.model.RecordType
 import com.luleme.domain.repository.RecordRepository
 import com.luleme.domain.repository.UserSettingsRepository
+import com.luleme.domain.util.RestStreak
 import com.luleme.ui.util.observeLocalDates
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
@@ -23,7 +26,10 @@ sealed class HomeUiState {
     object Loading : HomeUiState()
     data class Success(
         val todayRecords: List<Record>,
+        val todayTakeoffCount: Int,
+        val hasRestToday: Boolean,
         val weekCount: Int,
+        val restStreak: Int,
         val age: Int
     ) : HomeUiState()
     data class Error(val message: String) : HomeUiState()
@@ -54,14 +60,22 @@ class HomeViewModel @Inject constructor(
 
                     combine(
                         recordRepository.observeRecordsBetween(todayString, todayString),
-                        recordRepository.observeRecordsBetween(
+                        recordRepository.observeRestRecordForDate(todayString),
+                        recordRepository.observeDailyCountsBetween(
                             startOfWeek.format(DateTimeFormatter.ISO_DATE),
                             endOfWeek.format(DateTimeFormatter.ISO_DATE)
-                        )
-                    ) { todayRecords, weekRecords ->
+                        ),
+                        recordRepository.observeTakeoffDates(),
+                        recordRepository.observeRecordDates()
+                    ) { todayRecords, restRecord, weekCounts, takeoffDates, allDates ->
+                        val takeoffDateSet = takeoffDates.mapTo(mutableSetOf()) { LocalDate.parse(it) }
+                        val firstRecordDate = allDates.firstOrNull()?.let { LocalDate.parse(it) }
                         HomeUiState.Success(
                             todayRecords = todayRecords,
-                            weekCount = weekRecords.size,
+                            todayTakeoffCount = todayRecords.count { it.type == RecordType.TAKEOFF },
+                            hasRestToday = restRecord != null,
+                            weekCount = weekCounts.values.sum(),
+                            restStreak = RestStreak.currentRestStreak(takeoffDateSet, firstRecordDate, today),
                             age = age
                         )
                     }
@@ -88,6 +102,18 @@ class HomeViewModel @Inject constructor(
                 recordRepository.addRecord()
             } catch (e: Exception) {
                 // Handle error
+            }
+        }
+    }
+
+    fun toggleRestToday() {
+        viewModelScope.launch {
+            try {
+                val today = LocalDate.now().format(DateTimeFormatter.ISO_DATE)
+                recordRepository.toggleRestForDate(today)
+            } catch (e: Exception) {
+                // 打卡失败时保持现状，数据流刷新后自然纠正
+                e.printStackTrace()
             }
         }
     }

@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.luleme.domain.model.RecordType
 
 @Entity(
     tableName = "records",
@@ -24,6 +25,9 @@ data class RecordEntity(
     
     @ColumnInfo(name = "note")
     val note: String? = null,      // Optional note (encrypted)
+    
+    @ColumnInfo(name = "type")
+    val type: String = RecordType.TAKEOFF, // takeoff | rest
     
     @ColumnInfo(name = "created_at")
     val createdAt: Long = System.currentTimeMillis(),

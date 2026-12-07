@@ -1,6 +1,7 @@
 package com.luleme.domain.repository
 
 import com.luleme.domain.model.Record
+import com.luleme.domain.model.RecordType
 import kotlinx.coroutines.flow.Flow
 
 interface RecordRepository {
@@ -13,8 +14,12 @@ interface RecordRepository {
     fun observeDailyCountsBetween(startDate: String, endDate: String): Flow<Map<String, Int>>
     fun observeTotalCount(): Flow<Int>
     fun observeRecordDates(): Flow<List<String>>
-    suspend fun addRecord(note: String? = null): Long
-    suspend fun addRecord(timestamp: Long, note: String? = null): Long
+    fun observeTakeoffDates(): Flow<List<String>>
+    fun observeRestRecordForDate(date: String): Flow<Record?>
+    fun observeRestDatesBetween(startDate: String, endDate: String): Flow<List<String>>
+    suspend fun addRecord(note: String? = null, type: String = RecordType.TAKEOFF): Long
+    suspend fun addRecord(timestamp: Long, note: String? = null, type: String = RecordType.TAKEOFF): Long
+    suspend fun toggleRestForDate(date: String)
     suspend fun updateRecord(record: Record)
     suspend fun deleteRecord(id: Long)
     suspend fun clearAll()

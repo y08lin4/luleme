@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.luleme.domain.model.Record
 import com.luleme.domain.repository.RecordRepository
+import com.luleme.domain.util.RestStreak
 import com.luleme.ui.util.observeLocalDates
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,11 +26,14 @@ import javax.inject.Inject
 data class StatisticsUiState(
     val weekData: Map<DayOfWeek, Int> = emptyMap(),
     val monthData: Map<LocalDate, Int> = emptyMap(),
+    val restDates: Set<LocalDate> = emptySet(),
     val visibleMonth: LocalDate = LocalDate.now().withDayOfMonth(1),
     val selectedDate: LocalDate? = null,
     val selectedDateRecords: List<Record> = emptyList(),
     val totalCount: Int = 0,
     val maxStreak: Int = 0,
+    val currentRestStreak: Int = 0,
+    val maxRestStreak: Int = 0,
     val averageFrequency: Float = 0f,
     val loading: Boolean = false
 )
@@ -60,14 +64,33 @@ class StatisticsViewModel @Inject constructor(
                         endOfWeek.format(DateTimeFormatter.ISO_DATE)
                     )
 
-                    val monthCountsFlow = visibleMonth.flatMapLatest { month ->
+                    // 可见月份的起飞计数 + 没起飞打卡日期，合并为一条流
+                    val monthFlow = visibleMonth.flatMapLatest { month ->
                         val monthStart = month.withDayOfMonth(1)
                         val monthEnd = monthStart.with(TemporalAdjusters.lastDayOfMonth())
-                        recordRepository.observeDailyCountsBetween(
-                            monthStart.format(DateTimeFormatter.ISO_DATE),
-                            monthEnd.format(DateTimeFormatter.ISO_DATE)
-                        ).map { counts -> monthStart to counts }
+                        combine(
+                            recordRepository.observeDailyCountsBetween(
+                                monthStart.format(DateTimeFormatter.ISO_DATE),
+                                monthEnd.format(DateTimeFormatter.ISO_DATE)
+                            ),
+                            recordRepository.observeRestDatesBetween(
+                                monthStart.format(DateTimeFormatter.ISO_DATE),
+                                monthEnd.format(DateTimeFormatter.ISO_DATE)
+                            )
+                        ) { counts, restDateStrings ->
+                            Triple(
+                                monthStart,
+                                counts,
+                                restDateStrings.mapTo(mutableSetOf()) { LocalDate.parse(it) }
+                            )
+                        }
                     }
+
+                    // 蓄力计算所需的起飞日期集合与全部记录日期（锚点）
+                    val streakFlow = combine(
+                        recordRepository.observeTakeoffDates(),
+                        recordRepository.observeRecordDates()
+                    ) { takeoffDates, allDates -> takeoffDates to allDates }
 
                     val selectedRecordsFlow = selectedDate.flatMapLatest { date ->
                         if (date == null) {
@@ -80,22 +103,28 @@ class StatisticsViewModel @Inject constructor(
 
                     combine(
                         recordRepository.observeTotalCount(),
-                        recordRepository.observeRecordDates(),
+                        streakFlow,
                         weekCountsFlow,
-                        monthCountsFlow,
+                        monthFlow,
                         selectedRecordsFlow
-                    ) { totalCount, recordDates, weekCounts, monthPair, selectedPair ->
-                        val (month, monthCounts) = monthPair
+                    ) { totalCount, streakPair, weekCounts, monthTriple, selectedPair ->
+                        val (takeoffDates, allDates) = streakPair
+                        val (month, monthCounts, restDates) = monthTriple
                         val (selected, selectedRecords) = selectedPair
+                        val takeoffDateSet = takeoffDates.mapTo(mutableSetOf()) { LocalDate.parse(it) }
+                        val firstRecordDate = allDates.firstOrNull()?.let { LocalDate.parse(it) }
                         StatisticsUiState(
                             weekData = buildWeekData(startOfWeek, weekCounts),
                             monthData = buildMonthData(month, monthCounts),
+                            restDates = restDates,
                             visibleMonth = month,
                             selectedDate = selected,
                             selectedDateRecords = selectedRecords,
                             totalCount = totalCount,
-                            maxStreak = calculateMaxStreak(recordDates),
-                            averageFrequency = calculateAverageFrequency(totalCount, recordDates, today),
+                            maxStreak = calculateMaxStreak(allDates),
+                            currentRestStreak = RestStreak.currentRestStreak(takeoffDateSet, firstRecordDate, today),
+                            maxRestStreak = RestStreak.maxRestStreak(takeoffDateSet, firstRecordDate, today),
+                            averageFrequency = calculateAverageFrequency(totalCount, allDates, today),
                             loading = false
                         )
                     }
@@ -135,6 +164,12 @@ class StatisticsViewModel @Inject constructor(
         }
     }
 
+    fun toggleRestForDate(date: LocalDate) {
+        viewModelScope.launch {
+            recordRepository.toggleRestForDate(date.format(DateTimeFormatter.ISO_DATE))
+        }
+    }
+
     fun updateRecord(record: Record) {
         viewModelScope.launch {
             recordRepository.updateRecord(record)
@@ -170,22 +205,12 @@ class StatisticsViewModel @Inject constructor(
 
     private fun calculateMaxStreak(dates: List<String>): Int {
         if (dates.isEmpty()) return 0
-        
+
         val sortedDates = dates.map { LocalDate.parse(it) }.distinct().sorted()
         var maxStreak = 0
         var currentStreak = 0
-        
-        // This logic calculates consecutive days with records. 
-        // Note: Requirements say "Longest continuous record days", assuming it means days with at least one record.
-        // However, for this app, maybe streak means "days WITHOUT record"? 
-        // Usually streaks in habit trackers are for "doing the habit". 
-        // But here, maybe "not doing it" is the goal? 
-        // Requirements say "Core concept: Scientific management". 
-        // Let's assume streak means "Consecutive days with records" for now as per standard definition,
-        // although "No Fap" apps usually track days *without*.
-        // The requirements don't explicitly say "No Fap". It says "Manage frequency".
-        // "Longest continuous record days" (最长连续记录天数) implies days WITH records.
-        
+
+        // 最长连续记录天数：有至少一条记录（起飞或没起飞打卡）的连续天数。
         for (i in 0 until sortedDates.size) {
             if (i == 0) {
                 currentStreak = 1
@@ -201,7 +226,7 @@ class StatisticsViewModel @Inject constructor(
             }
         }
         maxStreak = maxOf(maxStreak, currentStreak)
-        
+
         return maxStreak
     }
 }

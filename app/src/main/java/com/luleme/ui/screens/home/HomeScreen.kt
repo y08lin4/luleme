@@ -22,8 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FlightTakeoff
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.WbSunny
@@ -52,9 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.luleme.domain.model.RecordType
 import com.luleme.ui.components.CuteCard
 import com.luleme.ui.theme.CuteOrange
-import com.luleme.ui.theme.CutePink
 import com.luleme.ui.theme.CuteYellow
 import com.luleme.ui.theme.SecondaryLight
 import java.time.LocalDate
@@ -97,7 +97,8 @@ fun HomeScreen(
             is HomeUiState.Success -> {
                 HomeContent(
                     state = state,
-                    onRecordClick = { viewModel.recordToday() }
+                    onRecordClick = { viewModel.recordToday() },
+                    onToggleRestClick = { viewModel.toggleRestToday() }
                 )
             }
         }
@@ -107,7 +108,8 @@ fun HomeScreen(
 @Composable
 fun HomeContent(
     state: HomeUiState.Success,
-    onRecordClick: () -> Unit
+    onRecordClick: () -> Unit,
+    onToggleRestClick: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -122,7 +124,11 @@ fun HomeContent(
         // 2. Main Status Card
         item {
             Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-                TodayStatusCard(todayCount = state.todayRecords.size)
+                TodayStatusCard(
+                    todayCount = state.todayTakeoffCount,
+                    hasRestToday = state.hasRestToday,
+                    restStreak = state.restStreak
+                )
             }
         }
 
@@ -151,13 +157,12 @@ fun HomeContent(
                             )
                         }
                         Box(modifier = Modifier.weight(1f)) {
-                            // Placeholder for future stat, using age for now or just generic info
                             StatsCard(
-                                title = "状态",
-                                value = if (state.todayRecords.isNotEmpty()) "贤者模式" else "活跃",
-                                unit = "",
-                                icon = Icons.Rounded.Favorite,
-                                iconTint = CutePink
+                                title = "蓄力",
+                                value = "${state.restStreak}",
+                                unit = "天",
+                                icon = Icons.Rounded.Bedtime,
+                                iconTint = SecondaryLight
                             )
                         }
                     }
@@ -171,23 +176,34 @@ fun HomeContent(
                 HealthTipCard(
                     frequency = state.weekCount,
                     age = state.age,
-                    todayCount = state.todayRecords.size
+                    todayCount = state.todayTakeoffCount,
+                    restStreak = state.restStreak
                 )
             }
         }
     }
 
-    // Floating Action Button
+    // Floating Action Buttons: 起飞 + 没起飞
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(bottom = 32.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
-        TakeoffButton(
-            hasRecordedToday = state.todayRecords.isNotEmpty(),
-            onTakeoff = onRecordClick
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            RestButton(
+                tookOffToday = state.todayTakeoffCount > 0,
+                restRecorded = state.hasRestToday,
+                onToggleRest = onToggleRestClick
+            )
+            TakeoffButton(
+                hasRecordedToday = state.todayTakeoffCount > 0,
+                onTakeoff = onRecordClick
+            )
+        }
     }
 }
 
@@ -338,6 +354,50 @@ private fun TakeoffIcon(
 }
 
 @Composable
+private fun RestButton(
+    tookOffToday: Boolean,
+    restRecorded: Boolean,
+    onToggleRest: () -> Unit
+) {
+    val containerColor = when {
+        restRecorded -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = if (restRecorded) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Button(
+        onClick = onToggleRest,
+        enabled = !tookOffToday,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor
+        ),
+        elevation = ButtonDefaults.buttonElevation(0.dp),
+        shape = MaterialTheme.shapes.extraLarge,
+        modifier = Modifier.height(48.dp)
+    ) {
+        Icon(
+            imageVector = if (restRecorded) Icons.Rounded.Check else Icons.Rounded.Bedtime,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = when {
+                tookOffToday -> "今天起飞啦"
+                restRecorded -> "歇过了 ✓"
+                else -> "没起飞"
+            },
+            style = MaterialTheme.typography.labelLarge
+        )
+    }
+}
+
+@Composable
 fun HeaderSection() {
     val date = LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA))
     val greeting = getGreetingMessage()
@@ -384,12 +444,12 @@ fun getGreetingMessage(): String {
 }
 
 @Composable
-fun TodayStatusCard(todayCount: Int) {
+fun TodayStatusCard(todayCount: Int, hasRestToday: Boolean, restStreak: Int) {
     val hasRecordedToday = todayCount > 0
-    val gradientColors = if (hasRecordedToday) {
-        listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
-    } else {
-        listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surface)
+    val gradientColors = when {
+        hasRecordedToday -> listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
+        hasRestToday -> listOf(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.secondaryContainer)
+        else -> listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surface)
     }
 
     Box(
@@ -409,10 +469,14 @@ fun TodayStatusCard(todayCount: Int) {
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (hasRecordedToday) Icons.Rounded.Check else Icons.Rounded.Star,
+                    imageVector = when {
+                        hasRecordedToday -> Icons.Rounded.Check
+                        hasRestToday -> Icons.Rounded.Bedtime
+                        else -> Icons.Rounded.Star
+                    },
                     contentDescription = null,
                     modifier = Modifier.size(32.dp),
-                    tint = if (hasRecordedToday) Color.White else MaterialTheme.colorScheme.primary
+                    tint = if (hasRecordedToday || hasRestToday) Color.White else MaterialTheme.colorScheme.primary
                 )
             }
             
@@ -420,17 +484,25 @@ fun TodayStatusCard(todayCount: Int) {
             
             Column {
                 Text(
-                    text = if (hasRecordedToday) "今日已起飞 $todayCount 次 ✨" else "今日还没起飞",
+                    text = when {
+                        hasRecordedToday -> "今日已起飞 $todayCount 次 ✨"
+                        hasRestToday -> "今日没起飞 · 已打卡 😴"
+                        else -> "今日还没起飞"
+                    },
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Bold,
-                        color = if (hasRecordedToday) Color.White else MaterialTheme.colorScheme.onSurface
+                        color = if (hasRecordedToday || hasRestToday) Color.White else MaterialTheme.colorScheme.onSurface
                     )
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (hasRecordedToday) "保持好心情~" else "别忘了爱自己哦",
+                    text = when {
+                        hasRecordedToday -> "保持好心情~"
+                        hasRestToday -> "已蓄力 $restStreak 天，好好休息 ✨"
+                        else -> "别忘了爱自己哦"
+                    },
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        color = if (hasRecordedToday) Color.White.copy(alpha = 0.9f) 
+                        color = if (hasRecordedToday || hasRestToday) Color.White.copy(alpha = 0.9f) 
                                else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 )
@@ -486,13 +558,14 @@ fun StatsCard(
 }
 
 @Composable
-fun HealthTipCard(frequency: Int, age: Int, todayCount: Int) {
+fun HealthTipCard(frequency: Int, age: Int, todayCount: Int, restStreak: Int) {
     val recommended = getRecommendedWeeklyFrequency(age)
     val maxRecommended = recommended.last
     
     val message = when {
         todayCount >= 2 -> "今天起飞有点多次啦，注意身体哦机长 ✈️"
         todayCount == 1 -> "今天已经起飞啦，心情不错吧~ ✨"
+        todayCount == 0 && restStreak >= 7 -> "已蓄力 $restStreak 天，机长恢复力满分 ✨"
         frequency > maxRecommended -> "最近有点频繁呢，注意劳逸结合哦 💙"
         else -> "节奏很健康！继续保持~ ✨"
     }
